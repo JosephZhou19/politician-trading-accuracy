@@ -24,6 +24,22 @@ def _parse_date(value):
         return None
 
 
+def effective_notification_date(notification_date, filing_date, today=None):
+    """Returns the notification date to show and sort by. A trade can't be reported after
+    the report that discloses it was filed, or in the future, so a notification_date later
+    than filing_date (or today) is a filer typo or misread - e.g. a House PTR whose
+    04/29/2026 trade was written as notified 04/29/2029. Falls back to filing_date (the
+    latest the disclosure could really have happened), else today when there's no filing
+    date. Unparseable values are returned unchanged."""
+    notif = _parse_date(notification_date)
+    if notif is None:
+        return notification_date
+    today = today or date.today()
+    filed = _parse_date(filing_date)
+    ceiling = min(filed, today) if filed is not None else today
+    return ceiling.isoformat() if notif > ceiling else notification_date
+
+
 def validate_trades(trades):
     """Returns a list of human-readable issue strings describing anything that looks like a
     parsing error; empty if nothing looks wrong. Never raises - a broken check shouldn't be

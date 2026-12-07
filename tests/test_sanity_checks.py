@@ -1,4 +1,6 @@
-from src.parse.sanity_checks import validate_trades
+from datetime import date
+
+from src.parse.sanity_checks import effective_notification_date, validate_trades
 
 TRADE = {
     "ticker": "AAPL", "asset_name": "Apple Inc. Common Stock", "asset_type": None,
@@ -87,3 +89,26 @@ def test_distinct_rows_not_flagged_as_duplicate():
 
 def test_empty_trade_list_has_no_issues():
     assert validate_trades([]) == []
+
+
+TODAY = date(2026, 12, 7)
+
+
+def test_effective_notification_date_keeps_a_plausible_date():
+    assert effective_notification_date("2026-11-20", "2026-11-23", TODAY) == "2026-11-20"
+
+
+def test_effective_notification_date_falls_back_to_filing_date_when_later_than_filing():
+    assert effective_notification_date("2029-04-29", "2026-11-23", TODAY) == "2026-11-23"
+
+
+def test_effective_notification_date_caps_at_today_without_a_filing_date():
+    assert effective_notification_date("2029-04-29", None, TODAY) == "2026-12-07"
+
+
+def test_effective_notification_date_caps_at_today_when_filing_date_is_also_future():
+    assert effective_notification_date("2029-04-29", "2028-01-01", TODAY) == "2026-12-07"
+
+
+def test_effective_notification_date_leaves_unparseable_values_alone():
+    assert effective_notification_date(None, "2026-11-23", TODAY) is None

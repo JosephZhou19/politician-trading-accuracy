@@ -107,3 +107,43 @@ def test_ingest_ptrs_builds_its_own_dict_when_none_passed(conn, tmp_path):
     with patch.object(house_clerk, "search_filings", return_value=[]):
         summary = ingest_ptrs(conn, tmp_path, 2026)
     assert summary["ptrs_found"] == 0
+
+
+def test_ingest_ptrs_stores_filing_date_for_a_future_notification_date_and_flags_it(conn, tmp_path):
+    # Real case: notification date typed as 2029-04-29 on a PTR filed 2026-11-23.
+    parsed_pdf = {
+        "filer_status_raw": "member",
+        "filing_date": "2026-11-23",
+        "trades": [{
+            "source_row_number": 1,
+            "ticker": "PSA",
+            "asset_name": "Public Storage (PSA) [ST]",
+            "asset_type": "ST",
+            "transaction_type": "purchase",
+            "transaction_date": "2026-04-29",
+            "notification_date": "2029-04-29",
+            "amount_low": 1001,
+            "amount_high": 15000,
+            "owner": "spouse",
+            "comment": None,
+            "raw_row_text": None,
+            "filing_status": "new",
+        }],
+    }
+    existing_by_ext_id = {}
+
+    with patch.object(house_clerk, "search_filings", return_value=[_search_result_row("333")]), \
+         patch.object(house_clerk, "download_pdf", return_value=b"%PDF-fake"), \
+         patch.object(house_clerk.house_ptr_parser, "parse_filing", return_value=parsed_pdf):
+        ingest_ptrs(conn, tmp_path, 2026, existing_by_ext_id=existing_by_ext_id)
+
+    filing_id, _ = existing_by_ext_id["333"]
+    trade = conn.execute(
+        "SELECT notification_date FROM trades WHERE filing_id = ?", (filing_id,)
+    ).fetchone()
+    assert trade["notification_date"] == "2026-11-23"
+    # The original typo still reaches the review queue.
+    note = conn.execute(
+        "SELECT reconciliation_note FROM filings WHERE id = ?", (filing_id,)
+    ).fetchone()["reconciliation_note"]
+    assert "2029-04-29" in note

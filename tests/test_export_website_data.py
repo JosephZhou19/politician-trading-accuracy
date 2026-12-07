@@ -12,14 +12,15 @@ _filing_counter = [0]
 def _insert_trade(
     conn, *, ticker="AAPL", transaction_date, notification_date=None, amount_low=100_001,
     amount_high=250_000, owner="self", asset_type="Stock", transaction_type="purchase",
-    legislator=("Nancy", "Pelosi", "house"), asset_name=None, comment=None,
+    legislator=("Nancy", "Pelosi", "house"), asset_name=None, comment=None, filing_date=None,
 ):
     _filing_counter[0] += 1
     leg_id = models.get_or_create_legislator(conn, *legislator, "member")
     filing_id = models.insert_filing(
         conn, legislator_id=leg_id, chamber=legislator[2],
         external_filing_id=f"filing-{_filing_counter[0]}",
-        filing_type="ptr", is_amendment=False, filing_date=transaction_date,
+        filing_type="ptr", is_amendment=False,
+        filing_date=filing_date or notification_date or transaction_date,
         source_url="https://example.com", document_format="html", fetched_at="2026-09-05T00:00:00",
     )
     trade_id = models.insert_trade(
@@ -322,3 +323,18 @@ def test_export_issuers_defaults_to_most_traded_first(conn):
     issuers = export_issuers(trades_by_ticker, tickers, latest_prices, price_series)
 
     assert issuers[0]["ticker"] == "AAPL"  # 3 trades beats NVDA's 1
+
+
+def test_fetch_trade_rows_falls_back_to_filing_date_for_a_future_notification_date(conn):
+    # Real case: a House PTR filed 2026-11-23 for a 2026-04-29 trade, with the notification
+    # date typed as 2029-04-29 - it pinned itself to the top of the site's recent trades.
+    _insert_trade(conn, ticker="PSA", transaction_date="2026-04-29",
+                  notification_date="2029-04-29", filing_date="2026-11-23")
+    _insert_trade(conn, ticker="AAPL", transaction_date="2026-11-01",
+                  notification_date="2026-11-29", filing_date="2026-11-29")
+
+    rows = fetch_trade_rows(conn)
+
+    assert [(r["ticker"], r["notification_date"]) for r in rows] == [
+        ("AAPL", "2026-11-29"), ("PSA", "2026-11-23"),
+    ]

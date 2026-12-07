@@ -60,6 +60,7 @@ from pathlib import Path
 
 from src.analysis.legislator_metadata import get_legislator_metadata
 from src.analysis.price_lookup import load_price_histories
+from src.parse.sanity_checks import effective_notification_date
 
 DB_PATH = "data/congress_trades.db"
 OUTPUT_DIR = Path("web/data")
@@ -114,7 +115,11 @@ PRICEABLE_ASSET_TYPES = ("ST", "Stock", "OP")
 
 
 def fetch_trade_rows(conn):
-    return conn.execute(
+    """Trades newest-notification first. notification_date goes through
+    effective_notification_date before sorting, so rows already stored with an impossible
+    (future / after-filing) date show the filing date instead of pinning themselves to the
+    top of recent_trades."""
+    rows = conn.execute(
         """
         SELECT t.id, f.legislator_id, f.chamber, f.filing_date,
                t.ticker, t.asset_name, t.asset_type, t.transaction_type,
@@ -126,6 +131,17 @@ def fetch_trade_rows(conn):
         ORDER BY t.notification_date DESC
         """
     ).fetchall()
+    today = datetime.date.today()
+    corrected = []
+    for r in rows:
+        row = dict(r)
+        row["notification_date"] = effective_notification_date(
+            row["notification_date"], row["filing_date"], today
+        )
+        corrected.append(row)
+    # Stable sort keeps the SQL order among equal dates.
+    corrected.sort(key=lambda row: row["notification_date"] or "", reverse=True)
+    return corrected
 
 
 def build_exports(conn, rows, legislator_names: dict[int, str]):
