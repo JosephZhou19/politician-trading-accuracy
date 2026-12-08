@@ -155,13 +155,23 @@ def _process_filing(conn, pdf_dir, row, existing_filing_id):
         filing_id = existing_filing_id
         models.delete_trades_for_filing(conn, filing_id)
 
+    # Validate the dates exactly as the filer wrote them, so a typo'd future
+    # notification_date still lands in the reconciliation_note review queue - then store
+    # the corrected date (see effective_notification_date) so it can't surface as the
+    # site's "most recent" trade.
+    issues = sanity_checks.validate_trades(parsed["trades"])
     for trade in parsed["trades"]:
+        trade = {
+            **trade,
+            "notification_date": sanity_checks.effective_notification_date(
+                trade["notification_date"], parsed["filing_date"]
+            ),
+        }
         models.insert_trade(conn, filing_id=filing_id, **trade)
 
     models.update_filing_parse_status(
         conn, filing_id, "parsed", parsed_at=datetime.now(timezone.utc).isoformat()
     )
-    issues = sanity_checks.validate_trades(parsed["trades"])
     if issues:
         models.set_reconciliation_note(conn, filing_id, "; ".join(issues))
     return filing_id, "parsed"
